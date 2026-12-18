@@ -1,0 +1,644 @@
+openapi: 3.0.3
+info:
+  title: Contract Management API
+  version: 1.0.0
+  description: |
+    REST API for the contract management dashboard.
+
+    **Auth:** call `POST /auth/login`, copy `data.token` and click **Authorize** (Bearer).
+    The browser app uses an httpOnly cookie instead.
+
+    **Responses:** success → `{ success: true, data, pagination? }`,
+    error → `{ success: false, error: { message, details?, requestId } }`.
+
+    **Concurrent edits:** every update must send the `version` the client last saw.
+    If someone else saved first the API returns `409 Conflict`.
+servers:
+  - url: /api
+tags:
+  - name: Auth
+  - name: Contracts
+  - name: Versions
+  - name: Users
+    description: Admin only
+  - name: System
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: token
+
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, example: 665f1c2e9b1e8a0012345678 }
+    page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+
+  responses:
+    BadRequest:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Not logged in or token expired
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Logged in but not allowed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Not found (also used when you can't see the contract)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Someone else changed the contract first (version mismatch)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unprocessable:
+      description: Business rule failed (bad status transition, locked contract, etc.)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            message: { type: string }
+            details: {}
+            requestId: { type: string }
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [admin, user] }
+        isActive: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    AuthResult:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+            token: { type: string }
+
+    Status:
+      type: string
+      enum: [Draft, Active, Executed, Expired]
+      description: |
+        Allowed moves: Draft → Active; Active → Executed / Expired / Draft; Executed → Expired.
+        Active and Executed need start + end date and at least 2 parties.
+        Executed and Expired contracts are locked (only status can change).
+
+    Party:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, example: Acme Corp }
+        email: { type: string, example: legal@acme.com }
+        role: { type: string, example: Vendor }
+
+    ContractInput:
+      type: object
+      required: [title, parties]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 200, example: Master Services Agreement }
+        description: { type: string, maxLength: 10000 }
+        parties:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Party' }
+        startDate: { type: string, format: date, nullable: true }
+        endDate: { type: string, format: date, nullable: true }
+        status:
+          type: string
+          enum: [Draft, Active]
+          default: Draft
+
+    ContractUpdate:
+      type: object
+      required: [version]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        parties:
+          type: array
+          items: { $ref: '#/components/schemas/Party' }
+        startDate: { type: string, format: date, nullable: true }
+        endDate: { type: string, format: date, nullable: true }
+        status: { $ref: '#/components/schemas/Status' }
+        version: { type: integer, description: Version the client last saw }
+        note: { type: string, description: Optional note saved with the version }
+
+    Contract:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        parties:
+          type: array
+          items: { $ref: '#/components/schemas/Party' }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/Status' }
+        owner: { $ref: '#/components/schemas/User' }
+        updatedBy: { $ref: '#/components/schemas/User' }
+        version: { type: integer }
+        isDeleted: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        permissions:
+          type: object
+          properties:
+            canView: { type: boolean }
+            canEdit: { type: boolean }
+            canDelete: { type: boolean }
+            canRestore: { type: boolean }
+        allowedTransitions:
+          type: array
+          items: { $ref: '#/components/schemas/Status' }
+
+    Version:
+      type: object
+      properties:
+        id: { type: string }
+        contract: { type: string }
+        version: { type: integer }
+        snapshot:
+          type: object
+          properties:
+            title: { type: string }
+            description: { type: string }
+            parties:
+              type: array
+              items: { $ref: '#/components/schemas/Party' }
+            startDate: { type: string, format: date-time }
+            endDate: { type: string, format: date-time }
+            status: { $ref: '#/components/schemas/Status' }
+        changedFields:
+          type: array
+          items: { type: string }
+        changedBy: { $ref: '#/components/schemas/User' }
+        note: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    Change:
+      type: object
+      properties:
+        field: { type: string }
+        type: { type: string, enum: [value, list] }
+        from: {}
+        to: {}
+        added:
+          type: array
+          items: { $ref: '#/components/schemas/Party' }
+        removed:
+          type: array
+          items: { $ref: '#/components/schemas/Party' }
+
+    AuditLog:
+      type: object
+      properties:
+        id: { type: string }
+        action:
+          type: string
+          enum: [CREATED, UPDATED, STATUS_CHANGED, DELETED, RESTORED, AUTO_EXPIRED]
+        actor: { $ref: '#/components/schemas/User' }
+        message: { type: string }
+        meta: { type: object }
+        createdAt: { type: string, format: date-time }
+
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Health check
+      security: []
+      responses:
+        '200': { description: API and DB are up }
+        '503': { description: DB is down }
+
+  /auth/signup:
+    post:
+      tags: [Auth]
+      summary: Create an account (always role "user")
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, example: Jane Doe }
+                email: { type: string, example: jane@example.com }
+                password: { type: string, example: Password123, description: 'Min 8 chars, a letter and a number' }
+      responses:
+        '201':
+          description: Created, also sets the auth cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: Email already registered }
+        '429': { description: Too many attempts }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: admin@example.com }
+                password: { type: string, example: Admin@123 }
+      responses:
+        '200':
+          description: Logged in, also sets the auth cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: Wrong email or password }
+        '403': { description: Account disabled }
+        '429': { description: Too many attempts }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Clear the auth cookie
+      responses:
+        '204': { description: Logged out }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        '200': { description: The logged in user }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /contracts:
+    get:
+      tags: [Contracts]
+      summary: List contracts (paginated, search, filters, sort)
+      description: Users see contracts they own or where their email is a party. Admins see all.
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+        - name: search
+          in: query
+          description: Matches title or party name (case insensitive)
+          schema: { type: string }
+        - name: status
+          in: query
+          description: One or more, comma separated
+          schema: { type: string, example: 'Draft,Active' }
+        - name: dateField
+          in: query
+          description: Which date the range applies to
+          schema: { type: string, enum: [startDate, endDate, createdAt], default: startDate }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [createdAt, updatedAt, title, endDate], default: createdAt }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: deleted
+          in: query
+          description: '"only" shows the trash (admin only)'
+          schema: { type: string, enum: [exclude, only], default: exclude }
+        - name: mine
+          in: query
+          description: Only contracts I own
+          schema: { type: string, enum: ['true', 'false'] }
+      responses:
+        '200':
+          description: A page of contracts (description is left out to keep it light)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Contract' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Contracts]
+      summary: Create a contract
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContractInput' }
+      responses:
+        '201':
+          description: Created (version 1 is saved too)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Contract' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /contracts/stats:
+    get:
+      tags: [Contracts]
+      summary: Dashboard numbers (cached)
+      responses:
+        '200':
+          description: Counts by status, contracts ending in 30 days, recent updates
+
+  /contracts/export/csv:
+    get:
+      tags: [Contracts]
+      summary: Download contracts as CSV
+      description: Takes the same filters as the list endpoint (page/limit are ignored).
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv: {}
+
+  /contracts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      tags: [Contracts]
+      summary: Contract details
+      responses:
+        '200':
+          description: The contract with permissions and allowed status moves
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: '#/components/schemas/Contract' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Contracts]
+      summary: Update a contract (creates a new version)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContractUpdate' }
+      responses:
+        '200': { description: Updated contract (unchanged if nothing changed) }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Contracts]
+      summary: Soft delete (move to trash)
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contracts/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    patch:
+      tags: [Contracts]
+      summary: Change only the status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, version]
+              properties:
+                status: { $ref: '#/components/schemas/Status' }
+                version: { type: integer }
+                note: { type: string }
+      responses:
+        '200': { description: Updated contract }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /contracts/{id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      tags: [Contracts]
+      summary: Restore from trash (admin)
+      responses:
+        '200': { description: Restored }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contracts/{id}/export/pdf:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      tags: [Contracts]
+      summary: Download one contract as PDF
+      responses:
+        '200':
+          description: PDF file
+          content:
+            application/pdf: {}
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contracts/{id}/activity:
+    parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/limit'
+    get:
+      tags: [Contracts]
+      summary: Activity timeline (audit log), newest first
+      responses:
+        '200':
+          description: A page of audit logs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditLog' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+
+  /contracts/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      tags: [Versions]
+      summary: All versions, newest first
+      responses:
+        '200':
+          description: Version list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Version' }
+
+  /contracts/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/id'
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Versions]
+      summary: One full version snapshot
+      responses:
+        '200': { description: Snapshot }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contracts/{id}/versions/compare:
+    parameters:
+      - $ref: '#/components/parameters/id'
+      - name: from
+        in: query
+        required: true
+        schema: { type: integer }
+      - name: to
+        in: query
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Versions]
+      summary: Field by field diff between two versions
+      responses:
+        '200':
+          description: Both snapshots plus the list of changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      from: { $ref: '#/components/schemas/Version' }
+                      to: { $ref: '#/components/schemas/Version' }
+                      changes:
+                        type: array
+                        items: { $ref: '#/components/schemas/Change' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (admin)
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: A page of users }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    patch:
+      tags: [Users]
+      summary: Change role or enable / disable a user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string, enum: [admin, user] }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: Updated user }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: Would leave no admin, or you tried to demote yourself }
