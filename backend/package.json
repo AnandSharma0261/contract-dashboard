@@ -1,0 +1,47 @@
+{
+  "name": "contract-dashboard-api",
+  "version": "1.0.0",
+  "description": "Contract management API (Express + MongoDB)",
+  "main": "src/server.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js | pino-pretty",
+    "seed": "node scripts/seed.js",
+    "lint": "eslint .",
+    "test": "node --test --test-reporter=spec --test-concurrency=1 tests/unit/ tests/integration/",
+    "test:unit": "node --test --test-reporter=spec tests/unit/",
+    "test:integration": "node --test --test-reporter=spec --test-concurrency=1 tests/integration/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
+    "hpp": "^0.2.3",
+    "ioredis": "^6.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.13.6",
+    "pdfkit": "^0.21.0",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "socket.io": "^4.8.4",
+    "swagger-ui-express": "^5.0.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "nodemon": "^3.1.14",
+    "pino-pretty": "^13.2.0",
+    "supertest": "^7.3.2"
+  }
+}
